@@ -235,6 +235,180 @@ static void resyncFourPatchC0(double P0[kCp][kCp][3],
     }
 }
 
+/// 幅边 C_j 上 E_j 对控制点的系数（方程 pγ d^A + pα d^B − β E_j = 0 中的 −β E_j 项）。
+static void addMinusBetaEjCoeffs(Eigen::MatrixXd& C, int row, int spoke, int j, int coord, double beta, int p)
+{
+    if (beta == 0.0) {
+        return;
+    }
+    const double b = beta;
+    const double jd = static_cast<double>(j);
+    const double pd = static_cast<double>(p);
+
+    if (spoke == 0) {
+        if (j == 0) {
+            addC(C, row, 0, 0, 0, coord, b);
+            addC(C, row, 0, 1, 0, coord, -b);
+        } else if (j == p) {
+            addC(C, row, 0, p - 1, 0, coord, b);
+            addC(C, row, 0, p, 0, coord, -b);
+        } else {
+            addC(C, row, 0, j - 1, 0, coord, b * (jd / pd));
+            addC(C, row, 0, j, 0, coord, -b * ((2.0 * jd - pd) / pd));
+            addC(C, row, 0, j + 1, 0, coord, -b * ((pd - jd) / pd));
+        }
+        return;
+    }
+    if (spoke == 1) {
+        if (j == 0) {
+            addC(C, row, 0, 0, 0, coord, b);
+            addC(C, row, 0, 0, 1, coord, -b);
+        } else if (j == p) {
+            addC(C, row, 0, 0, p - 1, coord, b);
+            addC(C, row, 0, 0, p, coord, -b);
+        } else {
+            addC(C, row, 0, 0, j - 1, coord, b * (jd / pd));
+            addC(C, row, 0, 0, j, coord, -b * ((2.0 * jd - pd) / pd));
+            addC(C, row, 0, 0, j + 1, coord, -b * ((pd - jd) / pd));
+        }
+        return;
+    }
+    if (spoke == 2) {
+        if (j == 0) {
+            addC(C, row, 1, 0, 0, coord, b);
+            addC(C, row, 1, 1, 0, coord, -b);
+        } else if (j == p) {
+            addC(C, row, 1, p - 1, 0, coord, b);
+            addC(C, row, 1, p, 0, coord, -b);
+        } else {
+            addC(C, row, 1, j - 1, 0, coord, b * (jd / pd));
+            addC(C, row, 1, j, 0, coord, -b * ((2.0 * jd - pd) / pd));
+            addC(C, row, 1, j + 1, 0, coord, -b * ((pd - jd) / pd));
+        }
+        return;
+    }
+    if (spoke == 3) {
+        if (j == 0) {
+            addC(C, row, 2, 5, 0, coord, b);
+            addC(C, row, 2, 5, 1, coord, -b);
+        } else if (j == p) {
+            addC(C, row, 2, 5, p - 1, coord, b);
+            addC(C, row, 2, 5, p, coord, -b);
+        } else {
+            addC(C, row, 2, 5, j - 1, coord, b * (jd / pd));
+            addC(C, row, 2, 5, j, coord, -b * ((2.0 * jd - pd) / pd));
+            addC(C, row, 2, 5, j + 1, coord, -b * ((pd - jd) / pd));
+        }
+    }
+}
+
+/// 图片约定：α₁=a, α₃=1/a；γ₀γ₁γ₂γ₃=α₀α₂；β 与 core.md 在 α₁α₃=1 时相容：β₀=β₂=0，β₃=0.15，β₁=−α₁α₂β₃。
+static bool buildConstraintMatrixNon0(Eigen::MatrixXd& C, QString* errorMessage)
+{
+    constexpr int nC0 = (kP + 1) * 4 * 3;
+    constexpr int nG1 = (kP + 1) * 4 * 3;
+    constexpr int nRows = nC0 + nG1;
+    C.setZero(nRows, kNVar);
+
+    constexpr double kParamA = 2.0;
+    static const double alphaS[4] = {1.5, kParamA, 1.2, 1.0 / kParamA};
+    static const double gammaS[4] = {1.0, 0.9, 1.0, 2.0};
+    static const double betaS[4] = {0.0, -kParamA * 1.2 * 0.15, 0.0, 0.15};
+
+    const int p = kP;
+    int row = 0;
+
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            addC(C, row, 0, j, 0, coord, 1.0);
+            addC(C, row, 3, j, p, coord, -1.0);
+            ++row;
+        }
+    }
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            addC(C, row, 0, 0, j, coord, 1.0);
+            addC(C, row, 1, p, j, coord, -1.0);
+            ++row;
+        }
+    }
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            addC(C, row, 1, j, 0, coord, 1.0);
+            addC(C, row, 2, j, p, coord, -1.0);
+            ++row;
+        }
+    }
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            addC(C, row, 2, p, j, coord, 1.0);
+            addC(C, row, 3, 0, j, coord, -1.0);
+            ++row;
+        }
+    }
+
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            C.row(row).setZero();
+            const double pg = static_cast<double>(p) * gammaS[0];
+            const double pa = static_cast<double>(p) * alphaS[0];
+            addC(C, row, 0, j, 1, coord, pg);
+            addC(C, row, 0, j, 0, coord, -pg);
+            addC(C, row, 3, j, p - 1, coord, pa);
+            addC(C, row, 3, j, p, coord, -pa);
+            addMinusBetaEjCoeffs(C, row, 0, j, coord, betaS[0], p);
+            ++row;
+        }
+    }
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            C.row(row).setZero();
+            const double pg = static_cast<double>(p) * gammaS[1];
+            const double pa = static_cast<double>(p) * alphaS[1];
+            addC(C, row, 0, 1, j, coord, pg);
+            addC(C, row, 0, 0, j, coord, -pg);
+            addC(C, row, 1, p - 1, j, coord, pa);
+            addC(C, row, 1, p, j, coord, -pa);
+            addMinusBetaEjCoeffs(C, row, 1, j, coord, betaS[1], p);
+            ++row;
+        }
+    }
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            C.row(row).setZero();
+            const double pg = static_cast<double>(p) * gammaS[2];
+            const double pa = static_cast<double>(p) * alphaS[2];
+            addC(C, row, 1, j, 1, coord, pg);
+            addC(C, row, 1, j, 0, coord, -pg);
+            addC(C, row, 2, j, p - 1, coord, pa);
+            addC(C, row, 2, j, p, coord, -pa);
+            addMinusBetaEjCoeffs(C, row, 2, j, coord, betaS[2], p);
+            ++row;
+        }
+    }
+    for (int j = 0; j <= p; ++j) {
+        for (int coord = 0; coord < 3; ++coord) {
+            C.row(row).setZero();
+            const double pg = static_cast<double>(p) * gammaS[3];
+            const double pa = static_cast<double>(p) * alphaS[3];
+            addC(C, row, 2, p - 1, j, coord, pg);
+            addC(C, row, 2, p, j, coord, -pg);
+            addC(C, row, 3, 1, j, coord, pa);
+            addC(C, row, 3, 0, j, coord, -pa);
+            addMinusBetaEjCoeffs(C, row, 3, j, coord, betaS[3], p);
+            ++row;
+        }
+    }
+
+    if (row != nRows) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("demo_g1_const_4patch_non0: 约束矩阵行数内部错误");
+        }
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool demoG1ConstFourPatchBuild(ObjMeshCpu& outPatch0,
@@ -260,6 +434,47 @@ bool demoG1ConstFourPatchBuild(ObjMeshCpu& outPatch0,
 
     Eigen::MatrixXd C;
     if (!buildConstraintMatrix(C, errorMessage)) {
+        return false;
+    }
+
+    const Eigen::VectorXd rhs = C * x0;
+    const Eigen::MatrixXd A = C * C.transpose();
+
+    Eigen::VectorXd y;
+    if (!solveNormalEquations(A, rhs, &y, errorMessage)) {
+        return false;
+    }
+
+    const Eigen::VectorXd xStar = x0 - C.transpose() * y;
+    unflattenFour(xStar, P0, P1, P2, P3);
+    resyncFourPatchC0(P0, P1, P2, P3);
+
+    return demoG0FourPatchSampleToObjMeshes(P0, P1, P2, P3, outPatch0, outPatch1, outPatch2, outPatch3, errorMessage);
+}
+
+bool demoG1ConstFourPatchNonZeroBetaBuild(ObjMeshCpu& outPatch0,
+                                         ObjMeshCpu& outPatch1,
+                                         ObjMeshCpu& outPatch2,
+                                         ObjMeshCpu& outPatch3,
+                                         QString* errorMessage)
+{
+    if (errorMessage) {
+        errorMessage->clear();
+    }
+
+    double P0[kCp][kCp][3];
+    double P1[kCp][kCp][3];
+    double P2[kCp][kCp][3];
+    double P3[kCp][kCp][3];
+    if (!demoG0FourPatchFillControlNet(P0, P1, P2, P3, errorMessage)) {
+        return false;
+    }
+
+    Eigen::VectorXd x0;
+    flattenFour(P0, P1, P2, P3, x0);
+
+    Eigen::MatrixXd C;
+    if (!buildConstraintMatrixNon0(C, errorMessage)) {
         return false;
     }
 

@@ -10,7 +10,6 @@
 #include <QFontMetrics>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QQuaternion>
 #include <QVector4D>
 #include <QWheelEvent>
 #include <QtGlobal>
@@ -31,7 +30,9 @@ layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 color;
 uniform mat4 mvp;
 out vec3 v_color;
+out vec3 v_worldPos;
 void main() {
+    v_worldPos = position;
     gl_Position = mvp * vec4(position, 1.0);
     v_color = color;
 }
@@ -44,7 +45,9 @@ layout(location = 1) in vec3 color;
 uniform mat4 mvp;
 uniform float u_pointSize;
 out vec3 v_color;
+out vec3 v_worldPos;
 void main() {
+    v_worldPos = position;
     gl_Position = mvp * vec4(position, 1.0);
     v_color = color;
     gl_PointSize = u_pointSize;
@@ -54,10 +57,20 @@ void main() {
 static const char* kFsSrc = R"glsl(
 #version 330 core
 in vec3 v_color;
+in vec3 v_worldPos;
 uniform float u_alpha;
+uniform float u_zebraOn;
+uniform float u_zebraFreq;
+uniform vec3 u_stripeDir;
 out vec4 fragColor;
 void main() {
-    fragColor = vec4(v_color, u_alpha);
+    vec3 c = v_color;
+    if (u_zebraOn > 0.5) {
+        float ph = dot(v_worldPos, u_stripeDir) * u_zebraFreq + 512.0;
+        float stripe = mod(floor(ph), 2.0);
+        c = mix(v_color * 0.42, v_color, stripe);
+    }
+    fragColor = vec4(c, u_alpha);
 }
 )glsl";
 
@@ -109,53 +122,27 @@ static void appendLine(std::vector<float>& buf, const QVector3D& a, const QVecto
     buf.push_back(cb.z());
 }
 
-/// 默认「正」视角：从 (+X,+Y,+Z) 等倾向看向焦点，无随意 yaw/pitch；与 `updateViewMatrix` 中世界 Y 作 up 投影一致，避免画面滚转。
-static void setDefaultOrbitAxisAlignedView(QVector3D* orbitDir, QVector3D* cameraScreenRightPrev, QVector3D* lookStableUpWorld)
-{
-    QVector3D dir(1.f, 1.15f, 1.f);
-    const float s2 = dir.lengthSquared();
-    if (s2 > 1e-20f) {
-        dir /= qSqrt(s2);
-    } else {
-        dir = QVector3D(0.f, 0.f, 1.f);
-    }
-    *orbitDir = dir;
-    const QVector3D worldY(0.f, 1.f, 0.f);
-    const QVector3D fwd = -dir;
-    QVector3D right = QVector3D::crossProduct(fwd, worldY);
-    float r2 = right.lengthSquared();
-    if (r2 < 1e-14f) {
-        right = QVector3D::crossProduct(fwd, QVector3D(0.f, 0.f, 1.f));
-        r2 = right.lengthSquared();
-    }
-    if (r2 > 1e-20f) {
-        right /= qSqrt(r2);
-    } else {
-        right = QVector3D(1.f, 0.f, 0.f);
-    }
-    if (cameraScreenRightPrev && QVector3D::dotProduct(right, *cameraScreenRightPrev) < 0.f) {
-        right = -right;
-    }
-    if (cameraScreenRightPrev) {
-        *cameraScreenRightPrev = right;
-    }
-    if (lookStableUpWorld) {
-        QVector3D up = worldY - fwd * QVector3D::dotProduct(worldY, fwd);
-        const float u2 = up.lengthSquared();
-        if (u2 > 1e-20f) {
-            *lookStableUpWorld = up / qSqrt(u2);
-        } else {
-            *lookStableUpWorld = QVector3D(0.f, 0.f, 1.f);
-        }
-    }
-}
-
 } // namespace
+
+void MeshViewport::applyYawPitchToOrbitAndRefreshScreenRight()
+{
+    const float cp = qCos(pitch_);
+    const float sp = qSin(pitch_);
+    const float cy = qCos(yaw_);
+    const float sy = qSin(yaw_);
+    orbitDir_.setX(cp * sy);
+    orbitDir_.setY(sp);
+    orbitDir_.setZ(cp * cy);
+    QVector3D r;
+    QVector3D u;
+    computeScreenBasisFromEye(cameraEye(), &r, &u);
+}
 
 MeshViewport::MeshViewport(QWidget* parent)
     : QOpenGLWidget(parent)
 {
-    setDefaultOrbitAxisAlignedView(&orbitDir_, &cameraScreenRightPrev_, &lookStableUpWorld_);
+    stableRefAxisIdx_ = 0;
+    applyYawPitchToOrbitAndRefreshScreenRight();
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setContextMenuPolicy(Qt::NoContextMenu);
@@ -223,12 +210,20 @@ void MeshViewport::setWireframe(bool on)
     update();
 }
 
+void MeshViewport::setZebraStripe(bool on)
+{
+    zebraStripe_ = on;
+    update();
+}
+
 void MeshViewport::resetCamera()
 {
-    setDefaultOrbitAxisAlignedView(&orbitDir_, &cameraScreenRightPrev_, &lookStableUpWorld_);
     stableRefAxisIdx_ = 0;
     distance_ = 12.f;
     focus_ = QVector3D(0.f, 0.f, 0.f);
+    yaw_ = 0.35f;
+    pitch_ = 0.25f;
+    applyYawPitchToOrbitAndRefreshScreenRight();
     update();
 }
 
@@ -635,8 +630,10 @@ void MeshViewport::fitCameraToAabb(const QVector3D& mn, const QVector3D& mx)
     }
     focus_ = center;
     distance_ = qBound(0.5f, radius * 2.8f, 500.f);
-    setDefaultOrbitAxisAlignedView(&orbitDir_, &cameraScreenRightPrev_, &lookStableUpWorld_);
+    yaw_ = 0.35f;
+    pitch_ = 0.25f;
     stableRefAxisIdx_ = 0;
+    applyYawPitchToOrbitAndRefreshScreenRight();
 }
 
 QVector3D MeshViewport::cameraEye() const
@@ -775,6 +772,9 @@ void MeshViewport::initializeGL()
     }
     programSolid_.bind();
     programSolid_.setUniformValue("u_alpha", 1.0f);
+    programSolid_.setUniformValue("u_zebraOn", 0.0f);
+    programSolid_.setUniformValue("u_zebraFreq", 9.0f);
+    programSolid_.setUniformValue("u_stripeDir", QVector3D(0.57735026f, 0.57735026f, 0.57735026f));
     programSolid_.release();
     programPoints_.addCacheableShaderFromSourceCode(QOpenGLShader::Vertex, kVsPointsSrc);
     programPoints_.addCacheableShaderFromSourceCode(QOpenGLShader::Fragment, kFsSrc);
@@ -784,6 +784,9 @@ void MeshViewport::initializeGL()
     }
     programPoints_.bind();
     programPoints_.setUniformValue("u_alpha", 1.0f);
+    programPoints_.setUniformValue("u_zebraOn", 0.0f);
+    programPoints_.setUniformValue("u_zebraFreq", 9.0f);
+    programPoints_.setUniformValue("u_stripeDir", QVector3D(0.57735026f, 0.57735026f, 0.57735026f));
     programPoints_.release();
 
     const QVector3D meshColor(0.45f, 0.78f, 1.f);
@@ -938,6 +941,9 @@ void MeshViewport::paintGL()
     programSolid_.bind();
     programSolid_.setUniformValue("mvp", mvp);
     programSolid_.setUniformValue("u_alpha", 1.0f);
+    programSolid_.setUniformValue("u_zebraFreq", 9.0f);
+    programSolid_.setUniformValue("u_stripeDir", QVector3D(0.57735026f, 0.57735026f, 0.57735026f));
+    programSolid_.setUniformValue("u_zebraOn", 0.0f);
 
     gridVao_.bind();
     glDrawArrays(GL_LINES, 0, gridVertexCount_);
@@ -949,6 +955,7 @@ void MeshViewport::paintGL()
     axesVao_.release();
 
     if (showDemoMesh_) {
+        programSolid_.setUniformValue("u_zebraOn", zebraStripe_ ? 1.0f : 0.0f);
         meshVao_.bind();
         if (wireframe_) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -958,6 +965,7 @@ void MeshViewport::paintGL()
         if (wireframe_) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         }
+        programSolid_.setUniformValue("u_zebraOn", 0.0f);
     }
 
     for (auto& up : imports_) {
@@ -966,12 +974,14 @@ void MeshViewport::paintGL()
         }
         ImportedMeshGl& im = *up;
         if (im.showSolid && im.triDrawVerts_ > 0) {
+            programSolid_.setUniformValue("u_zebraOn", zebraStripe_ ? 1.0f : 0.0f);
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(0.5f, 0.5f);
             im.triVao_.bind();
             glDrawArrays(GL_TRIANGLES, 0, im.triDrawVerts_);
             im.triVao_.release();
             glDisable(GL_POLYGON_OFFSET_FILL);
+            programSolid_.setUniformValue("u_zebraOn", 0.0f);
         }
         if (im.showEdges && im.edgeDrawVerts_ > 0) {
             im.edgeVao_.bind();
@@ -984,6 +994,9 @@ void MeshViewport::paintGL()
             programPoints_.bind();
             programPoints_.setUniformValue("mvp", mvp);
             programPoints_.setUniformValue("u_alpha", 1.0f);
+            programPoints_.setUniformValue("u_zebraFreq", 9.0f);
+            programPoints_.setUniformValue("u_stripeDir", QVector3D(0.57735026f, 0.57735026f, 0.57735026f));
+            programPoints_.setUniformValue("u_zebraOn", 0.0f);
             programPoints_.setUniformValue("u_pointSize", 14.0f);
             im.pointsVao_.bind();
             glDrawArrays(GL_POINTS, 0, im.pointCount_);
@@ -992,6 +1005,9 @@ void MeshViewport::paintGL()
             programSolid_.bind();
             programSolid_.setUniformValue("mvp", mvp);
             programSolid_.setUniformValue("u_alpha", 1.0f);
+            programSolid_.setUniformValue("u_zebraFreq", 9.0f);
+            programSolid_.setUniformValue("u_stripeDir", QVector3D(0.57735026f, 0.57735026f, 0.57735026f));
+            programSolid_.setUniformValue("u_zebraOn", 0.0f);
         }
     }
 
@@ -1056,11 +1072,14 @@ void MeshViewport::mousePressEvent(QMouseEvent* e)
     if (e->button() == Qt::LeftButton) {
         if (e->modifiers() & Qt::ShiftModifier) {
             panning_ = true;
+            rotating_ = false;
         } else {
             rotating_ = true;
+            panning_ = false;
         }
     } else if (e->button() == Qt::MiddleButton) {
         panning_ = true;
+        rotating_ = false;
     } else if (e->button() == Qt::RightButton) {
         rightPanning_ = true;
     }
@@ -1078,45 +1097,13 @@ void MeshViewport::mouseMoveEvent(QMouseEvent* e)
 
     if (rotating_) {
         if (delta.x() != 0 || delta.y() != 0) {
-            // 常见轨道相机：水平拖动绕世界竖直轴，垂直拖动绕当前屏幕水平轴（right），按像素角速度连续旋转，无轨迹球。
-            constexpr float kRadPerPx = 0.003f;
-            constexpr float kRadToDeg = 180.f / 3.14159265f;
-            constexpr float kWorldUpParallelEps = 0.995f;
-            constexpr float kPitchClampDot = 0.999f;
-            const QVector3D worldUp(0.f, 0.f, 1.f);
-
-            const float yawRad = static_cast<float>(delta.x()) * kRadPerPx;
-            if (qAbs(QVector3D::dotProduct(orbitDir_, worldUp)) < kWorldUpParallelEps) {
-                const QQuaternion qYaw = QQuaternion::fromAxisAndAngle(worldUp, yawRad * kRadToDeg);
-                orbitDir_ = qYaw.rotatedVector(orbitDir_);
-                const float y2 = orbitDir_.lengthSquared();
-                if (y2 > 1e-20f) {
-                    orbitDir_ /= qSqrt(y2);
-                }
-            }
-
-            const QVector3D eye = cameraEye();
-            QVector3D right;
-            QVector3D upScr;
-            computeScreenBasisFromEye(eye, &right, &upScr);
-            (void)upScr;
-            const float pitchRad = -static_cast<float>(delta.y()) * kRadPerPx;
-            const QQuaternion qPitch = QQuaternion::fromAxisAndAngle(right, pitchRad * kRadToDeg);
-            QVector3D next = qPitch.rotatedVector(orbitDir_);
-            float n2 = next.lengthSquared();
-            if (n2 > 1e-20f) {
-                next /= qSqrt(n2);
-            } else {
-                next = orbitDir_;
-            }
-            if (qAbs(QVector3D::dotProduct(next, worldUp)) < kPitchClampDot) {
-                orbitDir_ = next;
-            } else {
-                const float od2 = orbitDir_.lengthSquared();
-                if (od2 > 1e-20f) {
-                    orbitDir_ /= qSqrt(od2);
-                }
-            }
+            // 与 backup/PHT_G1 一致：水平拖动改 yaw，垂直拖动改 pitch（灵敏度与俯仰限幅相同）
+            constexpr float sens = 0.005f;
+            constexpr float kPitchLim = 1.55f;
+            yaw_ += static_cast<float>(delta.x()) * sens;
+            pitch_ -= static_cast<float>(delta.y()) * sens;
+            pitch_ = qBound(-kPitchLim, pitch_, kPitchLim);
+            applyYawPitchToOrbitAndRefreshScreenRight();
         }
         update();
     } else if (rightPanning_) {

@@ -99,6 +99,8 @@ public slots:
     void setShowDemoMesh(bool on);
     /// 开启后在导入网格面上移动鼠标，显示当前三角形面索引与三个顶点索引（参考 Mapple 类功能）。
     void setShowPrimitiveIdUnderMouse(bool on);
+    /// 在实体三角面上叠加世界空间等宽条纹（网格线/边线不受影响）。
+    void setZebraStripe(bool on);
 
 signals:
     void frameStatsUpdated(double fps);
@@ -140,6 +142,8 @@ private:
     /// 在与视线正交的世界轴中选参考方向；带滞回避免 `min|dot|` 平局时在 Y/Z/X 间来回切换导致画面跳变。
     void pickStableWorldRefAxis(const QVector3D& forwardUnit, QVector3D* outRef);
     void computeScreenBasisFromEye(const QVector3D& eye, QVector3D* outRight, QVector3D* outUp);
+    /// 与 backup 一致：由 yaw_/pitch_ 写回 `orbitDir_`，并刷新 `cameraScreenRightPrev_`（供平移用）。
+    void applyYawPitchToOrbitAndRefreshScreenRight();
     void destroyAllImportedGl();
     void fitCameraToAabb(const QVector3D& mn, const QVector3D& mx);
 
@@ -177,6 +181,7 @@ private:
     std::unordered_map<int, std::vector<std::pair<double, double>>> paramUv01ByMeshId_;
 
     bool wireframe_ = false;
+    bool zebraStripe_ = false;
     bool glReady_ = false;
     bool showDemoMesh_ = false;
     bool showPrimitiveIdUnderMouse_ = false;
@@ -193,8 +198,10 @@ private:
     bool pickHlDirty_ = false;
     QVector3D pickHlWorld_[3];
 
-    /// 从 `focus_` 指向 `cameraEye()` 的单位方向（替代 yaw/pitch，避免欧拉角绕非竖直轴跳变）。
+    /// 从 `focus_` 指向 `cameraEye()` 的单位方向；由 yaw_/pitch_ 同步（与 backup 球坐标一致）。
     QVector3D orbitDir_{0.f, 0.f, 1.f};
+    float yaw_ = 0.35f;
+    float pitch_ = 0.25f;
     float distance_ = 12.f;
     QVector3D focus_{0.f, 0.f, 0.f};
     QVector3D cameraScreenRightPrev_{1.f, 0.f, 0.f};

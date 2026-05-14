@@ -271,6 +271,12 @@ MainWindow::MainWindow(QWidget* parent)
     connect(actWire, &QAction::toggled, this, &MainWindow::onWireframeToggled);
     tb->addAction(actWire);
 
+    auto* actZebra = new QAction(QStringLiteral("斑马纹"), this);
+    actZebra->setCheckable(true);
+    actZebra->setToolTip(QStringLiteral("在实体三角面上叠加条纹（世界空间），便于观察形状；网格与边线不变"));
+    connect(actZebra, &QAction::toggled, viewport_, &MeshViewport::setZebraStripe);
+    tb->addAction(actZebra);
+
     auto* actReset = new QAction(QStringLiteral("Reset view"), this);
     connect(actReset, &QAction::triggered, this, &MainWindow::onResetView);
     tb->addAction(actReset);
@@ -332,7 +338,7 @@ MainWindow::MainWindow(QWidget* parent)
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
     statusBar()->showMessage(
-        QStringLiteral("Ready — LMB orbit (world Z yaw), Shift+LMB / MMB pan, RMB pan, wheel zoom"));
+        QStringLiteral("Ready — LMB 旋转 (yaw/pitch), Shift+LMB / MMB 平移, RMB 平移, 滚轮缩放"));
 
     QTimer::singleShot(300, this, [this]() { setupDemoTwoPatchLayers(); });
 }
@@ -785,7 +791,7 @@ void MainWindow::onWireframeToggled(bool on)
 void MainWindow::onFrameStats(double fps)
 {
     const QString msg = QStringLiteral(
-        "FPS: %1   |   LMB orbit (world Z yaw), Shift+LMB / MMB pan, RMB pan, wheel zoom")
+        "FPS: %1   |   LMB 旋转 (yaw/pitch), Shift+LMB / MMB 平移, RMB 平移, 滚轮缩放")
                             .arg(fps, 0, 'f', 1);
     statusBar()->showMessage(msg);
 }
@@ -1273,6 +1279,92 @@ void MainWindow::setupDemoTwoPatchLayers()
                                                       .arg(q4g1id1)
                                                       .arg(q4g1id2)
                                                       .arg(q4g1id3));
+                    }
+                }
+            }
+
+            ObjMeshCpu q4nz0;
+            ObjMeshCpu q4nz1;
+            ObjMeshCpu q4nz2;
+            ObjMeshCpu q4nz3;
+            QString q4nzErr;
+            if (!demoG1ConstFourPatchNonZeroBetaBuild(q4nz0, q4nz1, q4nz2, q4nz3, &q4nzErr)) {
+                if (logEdit_) {
+                    logEdit_->appendPlainText(QStringLiteral("[4patch/demo_g1_const_non0][error] %1").arg(q4nzErr));
+                }
+            } else {
+                int q4nzid0 = viewport_->uploadObjMeshCpu(q4nz0, &uploadErr, false);
+                int q4nzid1 = viewport_->uploadObjMeshCpu(q4nz1, &uploadErr, false);
+                int q4nzid2 = viewport_->uploadObjMeshCpu(q4nz2, &uploadErr, false);
+                int q4nzid3 = viewport_->uploadObjMeshCpu(q4nz3, &uploadErr, false);
+                if (q4nzid0 < 0 || q4nzid1 < 0 || q4nzid2 < 0 || q4nzid3 < 0) {
+                    if (logEdit_) {
+                        logEdit_->appendPlainText(QStringLiteral("[4patch/demo_g1_const_non0][error] 上传失败：%1").arg(uploadErr));
+                    }
+                    if (q4nzid0 > 0) {
+                        viewport_->removeImportedMesh(q4nzid0);
+                    }
+                    if (q4nzid1 > 0) {
+                        viewport_->removeImportedMesh(q4nzid1);
+                    }
+                    if (q4nzid2 > 0) {
+                        viewport_->removeImportedMesh(q4nzid2);
+                    }
+                    if (q4nzid3 > 0) {
+                        viewport_->removeImportedMesh(q4nzid3);
+                    }
+                } else {
+                    layersTree_->blockSignals(true);
+                    auto* demoG1Nz = new QTreeWidgetItem(fourPatchRoot, QStringList{QStringLiteral("demo_g1_const_non0")});
+                    setDemoRadioGroupItem(demoG1Nz, Qt::Unchecked, kRoleDemoSubDemoRadio);
+
+                    auto* nzw0 = new QTreeWidgetItem(
+                        demoG1Nz,
+                        QStringList{QStringLiteral("G1(non0) patch 0：[0,1]×[0,1]（α₁=2,α₃=½,γ∏=α₀α₂,β₁β₃≠0）")});
+                    setItemCheckable(nzw0, Qt::Checked, kRoleImportSolid, q4nzid0);
+                    auto* nze0 = new QTreeWidgetItem(demoG1Nz, QStringList{QStringLiteral("G1(non0) patch 0 边")});
+                    setItemCheckable(nze0, Qt::Checked, kRoleImportEdges, q4nzid0);
+
+                    auto* nzw1 = new QTreeWidgetItem(
+                        demoG1Nz,
+                        QStringList{QStringLiteral("G1(non0) patch 1：[-1,0]×[0,1]")});
+                    setItemCheckable(nzw1, Qt::Checked, kRoleImportSolid, q4nzid1);
+                    auto* nze1 = new QTreeWidgetItem(demoG1Nz, QStringList{QStringLiteral("G1(non0) patch 1 边")});
+                    setItemCheckable(nze1, Qt::Checked, kRoleImportEdges, q4nzid1);
+
+                    auto* nzw2 = new QTreeWidgetItem(
+                        demoG1Nz,
+                        QStringList{QStringLiteral("G1(non0) patch 2：[-1,0]×[-1,0]")});
+                    setItemCheckable(nzw2, Qt::Checked, kRoleImportSolid, q4nzid2);
+                    auto* nze2 = new QTreeWidgetItem(demoG1Nz, QStringList{QStringLiteral("G1(non0) patch 2 边")});
+                    setItemCheckable(nze2, Qt::Checked, kRoleImportEdges, q4nzid2);
+
+                    auto* nzw3 = new QTreeWidgetItem(
+                        demoG1Nz,
+                        QStringList{QStringLiteral("G1(non0) patch 3：[0,1]×[-1,0]")});
+                    setItemCheckable(nzw3, Qt::Checked, kRoleImportSolid, q4nzid3);
+                    auto* nze3 = new QTreeWidgetItem(demoG1Nz, QStringList{QStringLiteral("G1(non0) patch 3 边")});
+                    setItemCheckable(nze3, Qt::Checked, kRoleImportEdges, q4nzid3);
+                    layersTree_->blockSignals(false);
+
+                    viewport_->setImportedMeshSolidVisible(q4nzid0, nzw0->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshEdgesVisible(q4nzid0, nze0->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshSolidVisible(q4nzid1, nzw1->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshEdgesVisible(q4nzid1, nze1->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshSolidVisible(q4nzid2, nzw2->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshEdgesVisible(q4nzid2, nze2->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshSolidVisible(q4nzid3, nzw3->checkState(0) == Qt::Checked);
+                    viewport_->setImportedMeshEdgesVisible(q4nzid3, nze3->checkState(0) == Qt::Checked);
+
+                    demoG1Nz->setExpanded(true);
+
+                    if (logEdit_) {
+                        logEdit_->appendPlainText(QStringLiteral(
+                            "[4patch/demo_g1_const_non0] 已加载（α=[1.5,2,1.2,0.5], γ=[1,0.9,1,2], β=[0,-0.36,0,0.15]）mesh id=%1, %2, %3, %4")
+                                                      .arg(q4nzid0)
+                                                      .arg(q4nzid1)
+                                                      .arg(q4nzid2)
+                                                      .arg(q4nzid3));
                     }
                 }
             }
